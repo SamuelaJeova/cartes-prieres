@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1e1b4b">
+<title>Cartes de prière</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    --bg:#1e1b4b; --bg2:#312e81; --card:#fffdf5; --ink:#1f1a3d; --muted:#6b6896;
+    --gold:#e8b94a; --gold-d:#c89a2c; --err:#b91c1c; --ok:#15803d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff;
+       background:linear-gradient(160deg,var(--bg),var(--bg2));display:flex;justify-content:center}
+  main{width:100%;max-width:460px;padding:24px 18px 60px}
+  h1{font-size:1.7rem;margin:8px 0 4px;text-align:center}
+  .sub{text-align:center;color:#c7c5ee;margin:0 0 22px;font-size:.95rem}
+  .panel{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:18px}
+  label{display:block;font-size:.9rem;color:#dedcff;margin-bottom:14px}
+  input,textarea{width:100%;margin-top:6px;padding:12px 14px;border-radius:12px;border:2px solid transparent;
+       background:#fff;color:var(--ink);font:inherit;font-size:1rem}
+  input:focus,textarea:focus{outline:none;border-color:var(--gold)}
+  textarea{resize:vertical}
+  .btn{display:block;width:100%;padding:14px;border:0;border-radius:14px;background:var(--gold);color:#2b2100;
+       font:inherit;font-weight:700;font-size:1.05rem;cursor:pointer}
+  .btn:active{background:var(--gold-d)}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .btn.ghost{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.35);font-weight:500;margin-top:10px}
+  .btn.small{width:auto;display:inline-block;padding:8px 14px;font-size:.9rem}
+  .btn.danger{background:#dc2626;color:#fff}
+  .tabs{display:flex;gap:8px;margin-bottom:16px}
+  .tabs button{flex:1;padding:10px;border-radius:12px;border:1px solid rgba(255,255,255,.25);
+       background:transparent;color:#fff;font:inherit;cursor:pointer}
+  .tabs button.on{background:#fff;color:var(--bg);font-weight:700}
+  .msg{text-align:center;color:#dedcff;margin:14px 0}
+  h2{font-size:1.1rem;margin:0 0 10px}
+  [hidden]{display:none!important}
+
+  /* La carte */
+  .scene{perspective:1000px;margin:20px auto 10px;width:100%;max-width:320px;height:300px}
+  .card{position:relative;width:100%;height:100%;transition:transform .9s cubic-bezier(.3,.8,.3,1);transform-style:preserve-3d}
+  .card.flipped{transform:rotateY(180deg)}
+  .face{position:absolute;inset:0;border-radius:20px;backface-visibility:hidden;-webkit-backface-visibility:hidden;
+        display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;text-align:center;
+        box-shadow:0 14px 40px rgba(0,0,0,.4)}
+  .front{background:repeating-linear-gradient(45deg,#4338ca,#4338ca 12px,#3730a3 12px,#3730a3 24px);
+         border:4px solid var(--gold);font-size:4rem}
+  .back{background:var(--card);color:var(--ink);transform:rotateY(180deg);border:4px solid var(--gold);overflow:auto}
+  .back small{color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:.72rem}
+  .back .who{font-size:1.5rem;font-weight:800;margin:6px 0 12px}
+  .back .int{font-size:1.02rem;line-height:1.45;white-space:pre-wrap}
+  .secret{font-size:.85rem;color:var(--gold);text-align:center;margin-top:12px}
+
+  /* Admin */
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;
+       border-bottom:1px solid rgba(255,255,255,.12)}
+  .row:last-child{border-bottom:0}
+  .row .t{font-weight:600}
+  .row .s{font-size:.85rem;color:#c7c5ee}
+  .pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:.8rem;font-weight:700}
+  .pill.open{background:var(--ok)} .pill.closed{background:#6b7280}
+  .gap{height:14px}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;
+         padding:12px 18px;border-radius:12px;max-width:90%;opacity:0;pointer-events:none;transition:opacity .25s;
+         z-index:9;text-align:center}
+  #toast.show{opacity:1}
+  #toast.bad{background:var(--err)}
+</style>
+</head>
+<body>
+<main>
+  <h1>🕊️ Cartes de prière</h1>
+  <p class="sub">Tire une intention, garde le secret et prie pour cette personne</p>
+
+  <!-- ============ CONNEXION / INSCRIPTION ============ -->
+  <section id="v-auth" class="panel" hidden>
+    <div class="tabs">
+      <button id="tab-reg" type="button" class="on">Inscription</button>
+      <button id="tab-log" type="button">Connexion</button>
+    </div>
+    <form id="f-auth">
+      <label>Ton nom (prénom + nom)
+        <input id="name" required minlength="2" autocomplete="off" placeholder="Ex : Marie Ngono">
+      </label>
+      <label>Ton code secret (4 à 6 chiffres)
+        <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required placeholder="••••">
+      </label>
+      <label id="l-int">Ton intention de prière
+        <textarea id="intention" rows="4" maxlength="500" placeholder="Pour quoi veux-tu qu'on prie pour toi ?"></textarea>
+      </label>
+      <button class="btn" id="btn-auth" type="submit">Créer mon compte</button>
+    </form>
+    <p class="msg" id="hint-pin" style="font-size:.85rem">Retiens bien ton nom et ton code : ils te serviront pour te reconnecter.</p>
+  </section>
+
+  <!-- ============ ESPACE PERSONNEL ============ -->
+  <section id="v-home" hidden>
+    <div class="panel">
+      <h2 id="who"></h2>
+      <label>Mon intention de prière
+        <textarea id="my-int" rows="3" maxlength="500"></textarea>
+      </label>
+      <button class="btn ghost small" id="btn-save" type="button" style="margin-top:0">Enregistrer</button>
+    </div>
+    <div class="gap"></div>
+
+    <div class="scene">
+      <div class="card" id="card">
+        <div class="face front">🎴</div>
+        <div class="face back">
+          <small>Tu pries pour</small>
+          <div class="who" id="c-name"></div>
+          <div class="int" id="c-int"></div>
+        </div>
+      </div>
+    </div>
+    <p class="msg" id="draw-msg"></p>
+    <button class="btn" id="btn-draw" type="button">🎴 Tirer ma carte</button>
+    <p class="secret" id="secret" hidden>🤫 Garde cette information pour toi.</p>
+    <button class="btn ghost" id="btn-refresh" type="button">↻ Actualiser</button>
+    <button class="btn ghost" id="btn-logout" type="button">Me déconnecter</button>
+  </section>
+
+  <!-- ============ ADMINISTRATEUR (ajoute #admin à l'adresse) ============ -->
+  <section id="v-admin" hidden>
+    <div class="panel" id="a-login">
+      <h2>Espace administrateur</h2>
+      <form id="f-admin">
+        <label>Mot de passe administrateur
+          <input id="a-pw" type="password" required>
+        </label>
+        <button class="btn" type="submit">Entrer</button>
+      </form>
+    </div>
+
+    <div id="a-panel" hidden>
+      <div class="panel">
+        <div class="row">
+          <div><div class="t">Tirage</div><div class="s" id="a-count"></div></div>
+          <span class="pill" id="a-state"></span>
+        </div>
+        <div class="gap"></div>
+        <button class="btn" id="a-toggle" type="button"></button>
+        <button class="btn ghost" id="a-refresh" type="button">↻ Actualiser</button>
+      </div>
+      <div class="gap"></div>
+      <div class="panel">
+        <h2>Qui a tiré qui</h2>
+        <div id="a-draws"></div>
+      </div>
+      <div class="gap"></div>
+      <div class="panel">
+        <h2>Inscrits</h2>
+        <div id="a-people"></div>
+      </div>
+      <div class="gap"></div>
+      <button class="btn danger" id="a-reset" type="button">Remettre tous les tirages à zéro</button>
+      <button class="btn ghost" id="a-out" type="button">Quitter l'espace admin</button>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+/* ======== À REMPLIR avec les infos de ton projet Supabase ======== */
+const SUPABASE_URL = "COLLE_ICI_TON_PROJECT_URL";
+const SUPABASE_KEY = "COLLE_ICI_TA_CLE_ANON_PUBLIQUE";
+/* ================================================================== */
+
+const CONFIGURED = SUPABASE_URL.startsWith("http");
+const sb = CONFIGURED ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+const $ = id => document.getElementById(id);
+let creds = null, mode = "reg", apw = null;
+
+try { creds = JSON.parse(localStorage.getItem("creds") || "null"); } catch (e) {}
+
+function show(id){ ["v-auth","v-home","v-admin"].forEach(v => $(v).hidden = (v !== id)); }
+let tt;
+function toast(msg, bad){
+  const t = $("toast"); t.textContent = msg; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(tt); tt = setTimeout(() => t.className = "", 3500);
+}
+async function rpc(fn, args){
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) throw new Error(error.message || "Erreur de connexion");
+  return data;
+}
+function el(tag, text, cls){
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+/* ---------- Connexion / inscription ---------- */
+function setMode(m){
+  mode = m;
+  $("tab-reg").classList.toggle("on", m === "reg");
+  $("tab-log").classList.toggle("on", m === "log");
+  $("l-int").hidden = (m === "log");
+  $("intention").required = (m === "reg");
+  $("btn-auth").textContent = m === "reg" ? "Créer mon compte" : "Me connecter";
+}
+$("tab-reg").onclick = () => setMode("reg");
+$("tab-log").onclick = () => setMode("log");
+
+$("f-auth").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("name").value.trim(), pin = $("pin").value.trim();
+  $("btn-auth").disabled = true;
+  try {
+    const me = mode === "reg"
+      ? await rpc("register", { p_name: name, p_pin: pin, p_intention: $("intention").value.trim() })
+      : await rpc("me", { p_name: name, p_pin: pin });
+    creds = { name, pin };
+    localStorage.setItem("creds", JSON.stringify(creds));
+    renderHome(me);
+    if (mode === "reg") toast("Compte créé ✅");
+  } catch (err) { toast(err.message, true); }
+  finally { $("btn-auth").disabled = false; }
+};
+
+/* ---------- Espace personnel ---------- */
+function renderHome(me){
+  show("v-home");
+  $("who").textContent = "Bonjour " + me.name.split(" ")[0] + " 🙏";
+  $("my-int").value = me.intention;
+  const card = $("card"), btn = $("btn-draw");
+  if (me.drawn){
+    $("c-name").textContent = me.drawn.name;
+    $("c-int").textContent = me.drawn.intention;
+    btn.hidden = true;
+    $("secret").hidden = false;
+    $("draw-msg").textContent = "Voici la personne pour qui tu pries. Ne la révèle à personne !";
+    setTimeout(() => card.classList.add("flipped"), 250);
+  } else {
+    card.classList.remove("flipped");
+    $("secret").hidden = true;
+    btn.hidden = false;
+    btn.disabled = !me.draw_open;
+    $("draw-msg").textContent = me.draw_open
+      ? "Le tirage est ouvert ! Tu n'as droit qu'à une seule carte."
+      : "Le tirage n'est pas encore ouvert. Reviens plus tard et actualise.";
+  }
+}
+async function refresh(){
+  try { renderHome(await rpc("me", { p_name: creds.name, p_pin: creds.pin })); }
+  catch (err) { toast(err.message, true); }
+}
+$("btn-refresh").onclick = refresh;
+$("btn-save").onclick = async () => {
+  try {
+    await rpc("update_intention", { p_name: creds.name, p_pin: creds.pin, p_intention: $("my-int").value.trim() });
+    toast("Intention enregistrée ✅");
+  } catch (err) { toast(err.message, true); }
+};
+$("btn-draw").onclick = async () => {
+  if (!confirm("Tu n'as droit qu'à une seule carte. Tirer maintenant ?")) return;
+  $("btn-draw").disabled = true;
+  try { renderHome(await rpc("draw_card", { p_name: creds.name, p_pin: creds.pin })); }
+  catch (err) { toast(err.message, true); $("btn-draw").disabled = false; }
+};
+$("btn-logout").onclick = () => {
+  localStorage.removeItem("creds"); creds = null;
+  $("f-auth").reset(); setMode("log"); show("v-auth");
+};
+
+/* ---------- Administrateur ---------- */
+async function loadAdmin(){
+  const d = await rpc("admin_overview", { p_pw: apw });
+  $("a-login").hidden = true; $("a-panel").hidden = false;
+  $("a-state").textContent = d.draw_open ? "OUVERT" : "FERMÉ";
+  $("a-state").className = "pill " + (d.draw_open ? "open" : "closed");
+  $("a-count").textContent = d.participants.length + " inscrit(s) · " + d.draws.length + " carte(s) tirée(s)";
+  $("a-toggle").textContent = d.draw_open ? "Fermer le tirage" : "Ouvrir le tirage";
+  $("a-toggle").onclick = async () => {
+    try { await rpc("admin_set_open", { p_pw: apw, p_open: !d.draw_open }); loadAdmin(); }
+    catch (err) { toast(err.message, true); }
+  };
+  const dr = $("a-draws"); dr.replaceChildren();
+  if (!d.draws.length) dr.append(el("div", "Personne n'a encore tiré.", "s"));
+  d.draws.forEach(x => {
+    const r = el("div", undefined, "row"), c = el("div");
+    c.append(el("div", x.drawer + " → " + x.drawn, "t"), el("div", x.intention, "s"));
+    r.append(c); dr.append(r);
+  });
+  const pe = $("a-people"); pe.replaceChildren();
+  d.participants.forEach(p => {
+    const r = el("div", undefined, "row"), c = el("div");
+    c.append(el("div", p.name, "t"), el("div", p.intention, "s"));
+    const b = el("button", "Supprimer", "btn danger small");
+    b.type = "button";
+    b.onclick = async () => {
+      if (!confirm("Supprimer " + p.name + " ?")) return;
+      try { await rpc("admin_delete_participant", { p_pw: apw, p_name: p.name }); loadAdmin(); }
+      catch (err) { toast(err.message, true); }
+    };
+    r.append(c, b); pe.append(r);
+  });
+}
+$("f-admin").onsubmit = async e => {
+  e.preventDefault(); apw = $("a-pw").value;
+  try { await loadAdmin(); sessionStorage.setItem("apw", apw); }
+  catch (err) { apw = null; toast(err.message, true); }
+};
+$("a-refresh").onclick = () => loadAdmin().catch(err => toast(err.message, true));
+$("a-reset").onclick = async () => {
+  if (!confirm("Effacer TOUS les tirages ? Les inscrits seront conservés.")) return;
+  try { await rpc("admin_reset_draws", { p_pw: apw }); toast("Tirages remis à zéro"); loadAdmin(); }
+  catch (err) { toast(err.message, true); }
+};
+$("a-out").onclick = () => {
+  sessionStorage.removeItem("apw"); apw = null;
+  location.hash = ""; $("a-panel").hidden = true; $("a-login").hidden = false; route();
+};
+
+/* ---------- Démarrage ---------- */
+async function route(){
+  if (location.hash === "#admin"){
+    show("v-admin");
+    const saved = sessionStorage.getItem("apw");
+    if (saved){ apw = saved; try { await loadAdmin(); } catch (e) { apw = null; } }
+    return;
+  }
+  if (creds){
+    try { renderHome(await rpc("me", { p_name: creds.name, p_pin: creds.pin })); return; }
+    catch (err) { localStorage.removeItem("creds"); creds = null; }
+  }
+  setMode("reg"); show("v-auth");
+}
+window.addEventListener("hashchange", route);
+if (!CONFIGURED) { setMode("reg"); show("v-auth"); toast("Il manque l'URL et la clé Supabase dans index.html", true); }
+else route();
+</script>
+</body>
+</html>

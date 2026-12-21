@@ -51,6 +51,14 @@
   .back small{color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:.72rem}
   .back .who{font-size:1.5rem;font-weight:800;margin:6px 0 12px}
   .back .int{font-size:1.02rem;line-height:1.45;white-space:pre-wrap}
+  .pick{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0 8px}
+  .mini{aspect-ratio:3/4;border-radius:14px;border:3px solid var(--gold);font-size:2rem;cursor:pointer;color:#fff;
+        background:repeating-linear-gradient(45deg,#4338ca,#4338ca 8px,#3730a3 8px,#3730a3 16px);
+        box-shadow:0 6px 16px rgba(0,0,0,.35);transition:transform .25s,opacity .5s,box-shadow .25s;padding:0}
+  .mini:not(:disabled):active{transform:scale(.94)}
+  .mini:disabled{cursor:not-allowed;opacity:.5}
+  .mini.chosen{opacity:1;transform:translateY(-14px) scale(1.08);box-shadow:0 0 0 4px rgba(232,185,74,.5),0 14px 30px rgba(0,0,0,.5)}
+  .mini.gone{opacity:0;transform:scale(.8)}
   .secret{font-size:.85rem;color:var(--gold);text-align:center;margin-top:12px}
 
   /* Admin */
@@ -88,7 +96,7 @@
         <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required placeholder="••••">
       </label>
       <label id="l-int">Ton intention de prière
-        <textarea id="intention" rows="4" maxlength="500" placeholder="Pour quoi veux-tu qu'on prie pour toi ?"></textarea>
+        <textarea id="intention" rows="4" maxlength="2000" placeholder="Pour quoi veux-tu qu'on prie pour toi ?"></textarea>
       </label>
       <button class="btn" id="btn-auth" type="submit">Créer mon compte</button>
     </form>
@@ -100,13 +108,15 @@
     <div class="panel">
       <h2 id="who"></h2>
       <label>Mon intention de prière
-        <textarea id="my-int" rows="3" maxlength="500"></textarea>
+        <textarea id="my-int" rows="3" maxlength="2000"></textarea>
       </label>
       <button class="btn ghost small" id="btn-save" type="button" style="margin-top:0">Enregistrer</button>
     </div>
     <div class="gap"></div>
 
-    <div class="scene">
+    <div class="pick" id="pick" hidden></div>
+
+    <div class="scene" id="result" hidden>
       <div class="card" id="card">
         <div class="face front">🎴</div>
         <div class="face back">
@@ -117,7 +127,6 @@
       </div>
     </div>
     <p class="msg" id="draw-msg"></p>
-    <button class="btn" id="btn-draw" type="button">🎴 Tirer ma carte</button>
     <p class="secret" id="secret" hidden>🤫 Garde cette information pour toi.</p>
     <button class="btn ghost" id="btn-refresh" type="button">↻ Actualiser</button>
     <button class="btn ghost" id="btn-logout" type="button">Me déconnecter</button>
@@ -229,21 +238,23 @@ function renderHome(me){
   show("v-home");
   $("who").textContent = "Bonjour " + me.name.split(" ")[0] + " 🙏";
   $("my-int").value = me.intention;
-  const card = $("card"), btn = $("btn-draw");
+  const card = $("card"), pick = $("pick");
   if (me.drawn){
     $("c-name").textContent = me.drawn.name;
     $("c-int").textContent = me.drawn.intention;
-    btn.hidden = true;
+    pick.hidden = true; $("result").hidden = false;
     $("secret").hidden = false;
     $("draw-msg").textContent = "Voici la personne pour qui tu pries. Ne la révèle à personne !";
     setTimeout(() => card.classList.add("flipped"), 250);
   } else {
-    card.classList.remove("flipped");
+    $("result").hidden = true; card.classList.remove("flipped");
     $("secret").hidden = true;
-    btn.hidden = false;
-    btn.disabled = !me.draw_open;
-    $("draw-msg").textContent = me.draw_open
-      ? "Le tirage est ouvert ! Tu n'as droit qu'à une seule carte."
+    buildPick(me.cards_left); pick.hidden = false;
+    [...pick.children].forEach(x => { x.disabled = !me.draw_open || me.cards_left === 0; x.classList.remove("gone", "chosen"); });
+    $("draw-msg").textContent = me.draw_open && me.cards_left === 0
+      ? "Il ne reste aucune carte disponible pour toi. Préviens l'administrateur."
+      : me.draw_open
+      ? "Choisis une carte parmi celles-ci. Tu n'as droit qu'à une seule."
       : "Le tirage n'est pas encore ouvert. Reviens plus tard et actualise.";
   }
 }
@@ -258,11 +269,34 @@ $("btn-save").onclick = async () => {
     toast("Intention enregistrée ✅");
   } catch (err) { toast(err.message, true); }
 };
-$("btn-draw").onclick = async () => {
-  if (!confirm("Tu n'as droit qu'à une seule carte. Tirer maintenant ?")) return;
-  $("btn-draw").disabled = true;
-  try { renderHome(await rpc("draw_card", { p_name: creds.name, p_pin: creds.pin })); }
-  catch (err) { toast(err.message, true); $("btn-draw").disabled = false; }
+function buildPick(n){
+  const box = $("pick");
+  n = 9;  // toujours 9 cartes face cachée
+  if (box.childElementCount === n) return;
+  box.replaceChildren();
+  for (let i = 0; i < n; i++){
+    const c = el("button", "🎴", "mini");
+    c.type = "button";
+    c.setAttribute("aria-label", "Carte " + (i + 1));
+    c.onclick = () => pickCard(c);
+    box.append(c);
+  }
+}
+async function pickCard(c){
+  if (!confirm("Tu n'as droit qu'à une seule carte. Choisir celle-ci ?")) return;
+  const all = [...$("pick").children];
+  all.forEach(x => { x.disabled = true; if (x !== c) x.classList.add("gone"); });
+  c.classList.add("chosen");
+  try {
+    const [res] = await Promise.all([
+      rpc("draw_card", { p_name: creds.name, p_pin: creds.pin }),
+      new Promise(r => setTimeout(r, 800))
+    ]);
+    renderHome(res);
+  } catch (err) {
+    toast(err.message, true);
+    all.forEach(x => { x.disabled = false; x.classList.remove("gone", "chosen"); });
+  }
 };
 $("btn-logout").onclick = () => {
   localStorage.removeItem("creds"); creds = null;

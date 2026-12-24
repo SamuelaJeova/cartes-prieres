@@ -88,6 +88,7 @@
       <button id="tab-reg" type="button" class="on">Inscription</button>
       <button id="tab-log" type="button">Connexion</button>
     </div>
+    <p class="msg" id="reg-note" hidden style="margin-top:0"></p>
     <form id="f-auth">
       <label>Ton nom (prénom + nom)
         <input id="name" required minlength="2" autocomplete="off" placeholder="Ex : Marie Ngono">
@@ -183,7 +184,7 @@ const sb = CONFIGURED ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
 }) : null;
 const $ = id => document.getElementById(id);
-let creds = null, mode = "reg", apw = null;
+let creds = null, mode = "reg", apw = null, waitingDraw = false;
 
 try { creds = JSON.parse(localStorage.getItem("creds") || "null"); } catch (e) {}
 
@@ -203,6 +204,25 @@ function el(tag, text, cls){
   if (text !== undefined) e.textContent = text;
   if (cls) e.className = cls;
   return e;
+}
+
+/* ---------- Date limite d'inscription ---------- */
+async function applyRegStatus(){
+  try {
+    const s = await rpc("reg_status", {});
+    if (!s) return;
+    const note = $("reg-note");
+    if (s.deadline){
+      const when = new Date(s.deadline).toLocaleString("fr-FR",
+        { timeZone: "Africa/Douala", dateStyle: "long", timeStyle: "short" });
+      note.textContent = s.open
+        ? "Inscriptions ouvertes jusqu'au " + when + "."
+        : "Les inscriptions sont closes depuis le " + when + ". Si tu es déjà inscrit(e), connecte-toi.";
+      note.hidden = false;
+    }
+    $("tab-reg").hidden = !s.open;
+    if (!s.open) setMode("log");
+  } catch (e) { /* si la base n'est pas encore mise à jour, on laisse le formulaire tel quel */ }
 }
 
 /* ---------- Connexion / inscription ---------- */
@@ -236,6 +256,7 @@ $("f-auth").onsubmit = async e => {
 /* ---------- Espace personnel ---------- */
 function renderHome(me){
   show("v-home");
+  waitingDraw = !me.draw_open && !me.drawn;
   $("who").textContent = "Bonjour " + me.name.split(" ")[0] + " 🙏";
   $("my-int").value = me.intention;
   const card = $("card"), pick = $("pick");
@@ -255,7 +276,10 @@ function renderHome(me){
       ? "Il ne reste aucune carte disponible pour toi. Préviens l'administrateur."
       : me.draw_open
       ? "Choisis une carte parmi celles-ci. Tu n'as droit qu'à une seule."
-      : "Le tirage n'est pas encore ouvert. Reviens plus tard et actualise.";
+      : (me.draw_at
+          ? "Le tirage s'ouvrira automatiquement le " + new Date(me.draw_at).toLocaleString("fr-FR",
+              { timeZone: "Africa/Douala", dateStyle: "long", timeStyle: "short" }) + "."
+          : "Le tirage n'est pas encore ouvert. Reviens plus tard et actualise.");
   }
 }
 async function refresh(){
@@ -263,6 +287,8 @@ async function refresh(){
   catch (err) { toast(err.message, true); }
 }
 $("btn-refresh").onclick = refresh;
+// Tant que le tirage n'est pas ouvert, la page se met à jour toute seule
+setInterval(() => { if (creds && waitingDraw && !document.hidden) refresh(); }, 20000);
 $("btn-save").onclick = async () => {
   try {
     await rpc("update_intention", { p_name: creds.name, p_pin: creds.pin, p_intention: $("my-int").value.trim() });
@@ -364,7 +390,7 @@ async function route(){
     try { renderHome(await rpc("me", { p_name: creds.name, p_pin: creds.pin })); return; }
     catch (err) { localStorage.removeItem("creds"); creds = null; }
   }
-  setMode("reg"); show("v-auth");
+  setMode("reg"); show("v-auth"); applyRegStatus();
 }
 window.addEventListener("hashchange", route);
 if (!CONFIGURED) { setMode("reg"); show("v-auth"); toast("Il manque l'URL et la clé Supabase dans index.html", true); }

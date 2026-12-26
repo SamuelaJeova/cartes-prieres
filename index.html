@@ -157,7 +157,7 @@
       </div>
       <div class="gap"></div>
       <div class="panel">
-        <h2>Qui a tiré qui</h2>
+        <h2>Pas encore tiré</h2>
         <div id="a-draws"></div>
       </div>
       <div class="gap"></div>
@@ -335,19 +335,16 @@ async function loadAdmin(){
   $("a-login").hidden = true; $("a-panel").hidden = false;
   $("a-state").textContent = d.draw_open ? "OUVERT" : "FERMÉ";
   $("a-state").className = "pill " + (d.draw_open ? "open" : "closed");
-  $("a-count").textContent = d.participants.length + " inscrit(s) · " + d.draws.length + " carte(s) tirée(s)";
+  $("a-count").textContent = d.participants.length + " inscrit(s) · " + (d.drawn_count || 0) + " carte(s) tirée(s)";
   $("a-toggle").textContent = d.draw_open ? "Fermer le tirage" : "Ouvrir le tirage";
   $("a-toggle").onclick = async () => {
     try { await rpc("admin_set_open", { p_pw: apw, p_open: !d.draw_open }); loadAdmin(); }
     catch (err) { toast(err.message, true); }
   };
   const dr = $("a-draws"); dr.replaceChildren();
-  if (!d.draws.length) dr.append(el("div", "Personne n'a encore tiré.", "s"));
-  d.draws.forEach(x => {
-    const r = el("div", undefined, "row"), c = el("div");
-    c.append(el("div", x.drawer + " → " + x.drawn, "t"), el("div", x.intention, "s"));
-    r.append(c); dr.append(r);
-  });
+  const pend = d.pending || [];
+  if (!pend.length) dr.append(el("div", "Tout le monde a tiré sa carte ✅", "s"));
+  pend.forEach(n => { const r = el("div", undefined, "row"); r.append(el("div", n, "t")); dr.append(r); });
   const pe = $("a-people"); pe.replaceChildren();
   d.participants.forEach(p => {
     const r = el("div", undefined, "row"), c = el("div");
